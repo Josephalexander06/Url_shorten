@@ -12,8 +12,8 @@ This project explores API design, authentication, relational data modelling, dat
 - Keep each user's links separate in their dashboard
 - Redirect short links with HTTP `307 Temporary Redirect`
 - Set a seven-day expiry for newly created links
-- Record a link's click count, last visitor IP, user agent, and access time
-- Cache redirect targets in Redis for one hour
+- Log every visit event in a dedicated analytics table (IP, user agent, timestamp) and compute total clicks
+- Cache redirect targets in Redis with dynamic TTL and cache invalidation on changes
 - Apply Redis-backed IP rate limiting to public and auth routes
 - Generate and download a PNG QR code for every link
 - Manage the PostgreSQL schema with Alembic
@@ -144,12 +144,12 @@ Open `http://localhost:5173`, create an account, then create your first link.
 - [x] Alembic initial migration
 - [x] React dashboard
 - [x] Add update and delete link endpoints plus dashboard controls
+- [x] Check expiry before serving a Redis cache hit and invalidate cache on changes
+- [x] Store visits in a separate analytics table instead of overwriting the latest visitor
 
 ### Next to complete
 
 - [ ] Add automated API and frontend tests
-- [ ] Check expiry before serving a Redis cache hit and invalidate cache on changes
-- [ ] Store visits in a separate analytics table instead of overwriting the latest visitor
 - [ ] Replace MD5-derived slugs with securely random, collision-safe IDs
 - [ ] Move Redis configuration to environment settings and handle Redis outages gracefully
 - [ ] Consolidate all backend runtime packages in `backend/requiremnts.txt`
@@ -161,7 +161,7 @@ Open `http://localhost:5173`, create an account, then create your first link.
 
 - Links are globally unique; creating the same original URL returns the existing mapping.
 - Expiry is currently fixed at seven days when a link is created.
-- The analytics fields represent the latest visit and total click count, rather than a full visit history.
+- Each visit is logged in a dedicated analytics table, preserving full visit history and aggregated click counts.
 - The frontend API URL is currently fixed to `http://localhost:8000`; make it an environment variable before deployment.
 
 ## Learning goals
