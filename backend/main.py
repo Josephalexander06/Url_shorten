@@ -16,8 +16,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-models.Base.metadata.create_all(bind=engine)
-
 @lru_cache
 def get_settings():
     return settings()

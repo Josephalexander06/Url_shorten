@@ -1,11 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
 .venv/
-backend/utils/__pycache__/
-backend/__pycache__/
-backend/router/__pycache__/
 backend/.env
-backend/core/__pycache__/
+
+# Custom agents / design
 .agents/skills/
-backend/utilis/__pycache__/
 design-system/
 
 # Frontend
