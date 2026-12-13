@@ -118,7 +118,7 @@ async def create_url(url:schema.Create_Url,request:Request,db:Session = Depends(
         return db_url  
 
 
-    find_url = db.query(models.URL).filter(models.URL.original_url == str(url.org_url)).first()
+    find_url = db.query(models.URL).filter(models.URL.original_url == str(url.org_url), models.URL.user_id == current_user).first()
 
     if find_url:
 
@@ -181,7 +181,7 @@ async def get_all_urls(db:Session=Depends(get_db),current_user : int = Depends(a
 
 
 @router.get("/{short}",dependencies=[Depends(rate_limiter)])
-def get_url(short:str,request: Request,background_tasks:BackgroundTasks,db:Session=Depends(get_db)):
+def get_url(short:str,request: Request,background_tasks:BackgroundTasks,db:Session=Depends(get_db),current_user : int = Depends(auth.get_current_user)):
     
     cached_url = redis_client.get(short)
 
@@ -211,7 +211,7 @@ def get_url(short:str,request: Request,background_tasks:BackgroundTasks,db:Sessi
         return RedirectResponse(url = cached_url,status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
 
-    found_url  = db.query(models.URL).filter(models.URL.shorten_url == short).first()
+    found_url  = db.query(models.URL).filter(models.URL.shorten_url == short, models.URL.shorten_url == current_user).first()
 
     if not found_url:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,detail="Not found")
@@ -237,8 +237,8 @@ def get_url(short:str,request: Request,background_tasks:BackgroundTasks,db:Sessi
     return RedirectResponse(url = redirect_url,status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
 @router.post("/{short}/qr",dependencies=[Depends(rate_limiter)])
-def qr_create(short:str,request:Request,db:Session = Depends(get_db)):
-    found_url = db.query(models.URL).filter(models.URL.shorten_url == short).first()
+def qr_create(short:str,request:Request,db:Session = Depends(get_db),current_user : int = Depends(auth.get_current_user)):
+    found_url = db.query(models.URL).filter(models.URL.shorten_url == short, models.URL.user_id == current_user).first()
 
     if not found_url:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,detail="Not found")
@@ -263,7 +263,7 @@ def qr_create(short:str,request:Request,db:Session = Depends(get_db)):
 
 @router.delete("/{short_url}")
 def delete_url(short_url:str,db:Session=Depends(get_db),current_user : int = Depends(auth.get_current_user)):
-    found_url = db.query(models.URL).filter(models.URL.shorten_url == short_url).filter(
+    found_url = db.query(models.URL).filter(models.URL.shorten_url == short_url,models.URL.user_id == current_user).filter(
         models.URL.user_id == current_user).first()
 
     if not found_url:
