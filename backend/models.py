@@ -34,5 +34,5 @@ class Analytics(Base):
     visitor_ip = Column(String,nullable=True)
     user_agent_info = Column(String,nullable=True)
     visited_at = Column(TIMESTAMP(timezone=True),server_default=text("now()"))
-
+    count = Column(Integer,default='0',nullable=False)
     url = relationship("URL",back_populates="visits")

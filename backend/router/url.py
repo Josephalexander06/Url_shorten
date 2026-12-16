@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, status, Depends,Request, BackgroundTasks
 import schema 
-from database import get_db
+from database import get_db, SessionLocal
 from sqlalchemy.orm import Session
 import string
 import hashlib
@@ -57,17 +57,27 @@ def find_ip_address(request):
     
     return client_ip
 
-def update_analytics(short:str,client_ip:str,ua:str,db:Session):
-    found_url = db.query(models.Analytics).filter(models.Analytics.url_id == short).first()
-    if found_url:
+def update_analytics(url_id: int, client_ip: str, ua: str):
+    db = SessionLocal()
+    try:
+        analytic = db.query(models.Analytics).filter(models.Analytics.url_id == url_id).first()
+        if analytic:
+            analytic.count += 1
+            analytic.visitor_ip = client_ip
+            analytic.visited_at = datetime.now(timezone.utc)
+            analytic.user_agent_info = ua
+        else:
+            analytic = models.Analytics(
+                url_id=url_id,
+                count=1,
+                visitor_ip=client_ip,
+                user_agent_info=ua,
+            )
+            db.add(analytic)
 
-        found_url.count = found_url.count + 1
-        found_url.ip_address = client_ip
-        found_url.access_at =datetime.now()
-        found_url.user_agent_info = ua
-
-        db.add(found_url)
         db.commit()
+    finally:
+        db.close()
 
 
 @router.post("/",status_code=status.HTTP_201_CREATED,dependencies=[Depends(rate_limiter)])
@@ -121,14 +131,14 @@ async def create_url(url:schema.Create_Url,request:Request,db:Session = Depends(
     find_url = db.query(models.URL).filter(models.URL.original_url == str(url.org_url), models.URL.user_id == current_user).first()
 
     if find_url:
+        now = datetime.now(timezone.utc) 
 
-        found_url = {
-            "id":find_url.id,
-            "original_url":find_url.original_url,
-            "shorten_url":find_url.shorten_url
-        }
+        if find_url.expire_at and find_url.expire_at <= now:
+            find_url.expire_at = datetime.now(timezone.utc) + timedelta(days=7)
+            db.commit(find_url)
+            db.refresh()
 
-        return found_url
+        return find_url
     
     
     url_slug = url_to_base62_hash(str(url.org_url))
@@ -148,7 +158,7 @@ async def create_url(url:schema.Create_Url,request:Request,db:Session = Depends(
     db.commit()
     db.refresh(db_url)
     
-    visit = models.URLVisit(
+    visit = models.Analytics(
                 url_id=db_url.id,
                 count = 1,
                 visitor_ip=client_ip,
@@ -159,14 +169,12 @@ async def create_url(url:schema.Create_Url,request:Request,db:Session = Depends(
     db.commit()
 
     cache_data = {
-        "original_url" : db_url.original_url,
-        "expire_at" : {
-            db_url.expire_at.isoformat()
-            if db_url.expire_at else None
-        }
+        "id": db_url.id,
+        "original_url": db_url.original_url,
+        "expire_at": db_url.expire_at.isoformat() if db_url.expire_at else None,
     }
 
-    redis_client.setex(db_url.shorten_url, 3600, json.dump(cache_data))
+    redis_client.setex(db_url.shorten_url, 3600, json.dumps(cache_data))
 
     return db_url  
 
@@ -196,22 +204,22 @@ def get_url(short:str,request: Request,background_tasks:BackgroundTasks,db:Sessi
     
     if cached_url:
         cached_url = json.loads(cached_url)
-
         expire_url = cached_url.get("expire_at")
 
         if expire_url:
-            expire_at = datetime.isoformat(expire_url)
-            if expire_at <= datetime.now(timezone.utc):
+            expire_dt = datetime.fromisoformat(expire_url)
+            now = datetime.now(expire_dt.tzinfo) if expire_dt.tzinfo else datetime.now()
+            if expire_dt < now:
                 redis_client.delete(short)
+                raise HTTPException(status_code=410, detail="URL has expired")
 
-                raise HTTPException(status_code=404,detail="This URL is Expired")
+        if cached_url.get("id") is not None:
+            background_tasks.add_task(update_analytics, cached_url["id"], client_ip, ua)
 
-        background_tasks.add_task(update_analytics,short,client_ip,ua,db)
-       
-        return RedirectResponse(url = cached_url,status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+        return RedirectResponse(url=cached_url["original_url"], status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
 
-    found_url  = db.query(models.URL).filter(models.URL.shorten_url == short, models.URL.shorten_url == current_user).first()
+    found_url  = db.query(models.URL).filter(models.URL.shorten_url == short, models.URL.user_id == current_user).first()
 
     if not found_url:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,detail="Not found")
@@ -222,16 +230,15 @@ def get_url(short:str,request: Request,background_tasks:BackgroundTasks,db:Sessi
         raise HTTPException(status_code=404,detail="Item has been expired")
     
 
-    redis_client.setex(short,3600,found_url.original_url)
+    cache_data = json.dumps({
+        "id": found_url.id,
+        "original_url": found_url.original_url,
+        "expire_at": found_url.expire_at.isoformat() if found_url.expire_at else None
+        })
+    redis_client.setex(short, 3600, cache_data)
 
 
-    found_url.count = found_url.count + 1
-    found_url.ip_address = client_ip
-    found_url.access_at =datetime.now()
-    found_url.user_agent_info = ua
-
-    db.add(found_url)
-    db.commit()
+    background_tasks.add_task(update_analytics, found_url.id, client_ip, ua)
 
     redirect_url = found_url.original_url
     return RedirectResponse(url = redirect_url,status_code=status.HTTP_307_TEMPORARY_REDIRECT)
